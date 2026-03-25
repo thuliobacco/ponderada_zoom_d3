@@ -1,1 +1,5 @@
 # ponderada_zoom_d3
+
+A visualização funciona como um simulador do algoritmo de alocação, mostrando o caminho dos recursos entre rastreadores, logística e unidades de produção em uma estrutura fixa por colunas. Isso facilita a leitura do fluxo e ajuda o usuário a entender rapidamente o que está acontecendo no sistema, o que conversa bem com o Tema A, já que a proposta da atividade é justamente tornar visível um funcionamento do projeto com objetivo claro e legenda explicativa.
+
+As funcionalidades melhoram diretamente a experiência do usuário: o brush permite selecionar um lote específico e focar apenas no que importa; o drag vertical reorganiza os nós sem bagunçar a estrutura, deixando a exploração mais flexível; o zoom ajuda a inspecionar detalhes sem perder o contexto geral; e a animação com transition() mostra o algoritmo acontecendo em etapas, o que torna a lógica mais intuitiva, visual e fácil de acompanhar. Assim, a interface não só atende aos requisitos técnicos da atividade, mas também deixa a interação mais clara, controlável e compreensível para quem usa.
