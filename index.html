@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <title>Algoritmo de Alocação - Visão Estática e Brush</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background-color: #0b0e14; color: white; margin: 0; overflow: hidden; }
+        #chart { width: 100vw; height: 100vh; }
+        
+        /* Estilos dos Links */
+        .link { stroke: #2a2a2a; fill: none; stroke-width: 2px; }
+        .link-fase1 { stroke: #0077ff; stroke-width: 3px; filter: drop-shadow(0 0 4px #0077ff); }
+        .link-fase2 { stroke: #00ffcc; stroke-width: 3px; filter: drop-shadow(0 0 4px #00ffcc); }
+
+        /* Estilos dos Nós */
+        .node { stroke: #fff; stroke-width: 2px; cursor: ns-resize; transition: fill 0.3s; }
+        .node.selected { stroke: #ffaa00; stroke-width: 3px; filter: drop-shadow(0 0 5px #ffaa00); }
+        .node.unselected { opacity: 0.3; }
+        
+        .label { font-size: 11px; fill: #ddd; pointer-events: none; text-anchor: middle; }
+        .detail-label { font-size: 9px; fill: #888; pointer-events: none; opacity: 0; }
+
+        /* Interface */
+        #ui-layer { position: absolute; top: 20px; left: 20px; pointer-events: none; }
+        .legend { position: absolute; top: 20px; right: 20px; background: rgba(15, 18, 25, 0.9); padding: 15px; border: 1px solid #333; font-size: 13px; max-width: 300px; border-left: 3px solid #ffaa00; }
+        #controls { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); text-align: center; }
+        
+        button { background: #1a1a1a; border: 1px solid #ffaa00; color: #ffaa00; padding: 12px 25px; border-radius: 4px; font-weight: bold; cursor: pointer; transition: 0.3s; }
+        button:hover { background: #ffaa00; color: #000; }
+        button:disabled { border-color: #444; color: #444; cursor: not-allowed; }
+        
+        /* Estilo da caixa de seleção do Brush */
+        .selection { fill: #ffaa00; fill-opacity: 0.1; stroke: #ffaa00; stroke-dasharray: 4; }
+    </style>
+</head>
+<body>
+
+<div id="ui-layer">
+    <h2 style="margin: 0; color: #ffaa00;">SIMULADOR DE ALOCAÇÃO</h2>
+    <p style="font-size: 12px; color: #aaa;">Layout Estruturado (Tela Travada)</p>
+</div>
+
+<div class="legend">
+    <strong>Controles do Algoritmo:</strong><br><br>
+    1. <strong>Brush (Caixa de Seleção):</strong> Clique e arraste no fundo da tela para selecionar um Lote de Rastreadores ou Modais.<br>
+    2. <strong>Arraste Vertical:</strong> Altere a ordem dos nós ajustando-os para cima ou para baixo.<br>
+    3. <strong>Zoom:</strong> Role a tela para inspecionar métricas dos nós.
+</div>
+
+<div id="controls">
+    <button onclick="runAlgorithm()" id="btnStart">RODAR ALGORITMO NO LOTE SELECIONADO</button>
+    <div id="status" style="color: #888; font-size: 12px; margin-top: 10px;">AGUARDANDO SELEÇÃO...</div>
+</div>
+
+<div id="chart"></div>
+
+<script>
+const width = window.innerWidth;
+const height = window.innerHeight;
+
+// 1. DADOS ESTRUTURADOS COM COLUNAS FIXAS
+const data = {
+    nodes: [
+        { id: "Rastreador 1", col: 0, group: "rasreador" },
+        { id: "Rastreador 2", col: 0, group: "rasreador" },
+        { id: "Rastreador 3", col: 0, group: "rasreador" },
+        { id: "Avião Alpha", col: 1, group: "logistica" },
+        { id: "Caminhão Beta", col: 1, group: "logistica" },
+        { id: "Comboio Gama", col: 1, group: "logistica" },
+        { id: "UP Norte", col: 2, group: "up" },
+        { id: "UP Sul", col: 2, group: "up" },
+        { id: "UP Leste", col: 2, group: "up" },
+        { id: "UP Oeste", col: 2, group: "up" }
+    ],
+    links: [
+        { source: "Rastreador 1", target: "Avião Alpha" },
+        { source: "Rastreador 2", target: "Caminhão Beta" },
+        { source: "Rastreador 3", target: "Comboio Gama" },
+        { source: "Rastreador 3", target: "Caminhão Beta" },
+        { source: "Avião Alpha", target: "UP Norte" },
+        { source: "Caminhão Beta", target: "UP Sul" },
+        { source: "Caminhão Beta", target: "UP Leste" },
+        { source: "Comboio Gama", target: "UP Oeste" }
+    ]
+};
+
+// 2. POSICIONAMENTO ESTÁTICO (Sem D3.force para manter a tela travada)
+const colWidth = width / 3;
+data.nodes.forEach(n => {
+    n.x = (n.col * colWidth) + (colWidth / 2); // Centraliza nas 3 colunas
+    
+    // Distribui verticalmente
+    const nodesInCol = data.nodes.filter(d => d.col === n.col);
+    const index = nodesInCol.indexOf(n);
+    const spacing = height / (nodesInCol.length + 1);
+    n.y = spacing * (index + 1);
+    
+    n.selected = true; // Todos começam selecionados
+});
+
+const svg = d3.select("#chart").append("svg").attr("width", width).attr("height", height);
+
+// 3. BRUSH (Ferramenta de Seleção de Lote)
+const brush = d3.brush()
+    .extent([[0, 0], [width, height]])
+    .on("start brush end", brushed);
+
+const brushGroup = svg.append("g").attr("class", "brush").call(brush);
+
+const container = svg.append("g"); // Grupo para o Zoom
+
+// 4. ZOOM SEMÂNTICO COM LIMITES DE TELA
+const zoom = d3.zoom()
+    .scaleExtent([0.8, 2.5])
+    .translateExtent([[0, 0], [width, height]]) // Impede que o usuário arraste a tela para o "vazio"
+    .on("zoom", (event) => {
+        container.attr("transform", event.transform);
+        d3.selectAll(".detail-label").style("opacity", event.transform.k > 1.4 ? 1 : 0);
+    });
+svg.call(zoom);
+
+// Escala de Cores
+const colorScale = d3.scaleOrdinal().domain([0, 1, 2]).range(['#0077ff', '#00ffcc', '#ff3366']);
+
+// 5. DESENHO DOS LINKS E NÓS
+const linkGen = d3.linkHorizontal().x(d => d.x).y(d => d.y);
+
+const linkElements = container.append("g").selectAll("path")
+    .data(data.links).enter().append("path")
+    .attr("class", "link")
+    .attr("d", d => {
+        const s = data.nodes.find(n => n.id === d.source);
+        const t = data.nodes.find(n => n.id === d.target);
+        return linkGen({ source: s, target: t });
+    });
+
+const nodeGroups = container.append("g").selectAll("g")
+    .data(data.nodes).enter().append("g")
+    .attr("transform", d => `translate(${d.x},${d.y})`)
+    .call(d3.drag()
+        .on("drag", function(event, d) {
+            // Drag travado apenas no eixo Y para não quebrar as colunas
+            d.y = Math.max(50, Math.min(height - 50, event.y));
+            d3.select(this).attr("transform", `translate(${d.x},${d.y})`);
+            updateLinks();
+        }));
+
+nodeGroups.append("circle")
+    .attr("class", "node")
+    .attr("r", 15)
+    .attr("fill", "#111")
+    .attr("stroke", d => colorScale(d.col));
+
+nodeGroups.append("text").attr("class", "label").attr("dy", -25).text(d => d.id);
+nodeGroups.append("text").attr("class", "detail-label").attr("dy", 35).text(d => `Lat: ${Math.floor(Math.random()*20)}ms`);
+
+function updateLinks() {
+    linkElements.attr("d", d => {
+        const s = data.nodes.find(n => n.id === d.source);
+        const t = data.nodes.find(n => n.id === d.target);
+        return linkGen({ source: s, target: t });
+    });
+}
+
+// 6. LÓGICA DO BRUSH
+function brushed(event) {
+    if (!event.selection) {
+        // Se clicar fora, seleciona todos
+        data.nodes.forEach(d => d.selected = true);
+        nodeGroups.classed("unselected", false).classed("selected", false);
+        return;
+    }
+    
+    // Obtém as coordenadas da caixa de seleção
+    const [[x0, y0], [x1, y1]] = event.selection;
+    
+    // Transforma as coordenadas considerando o zoom atual
+    const transform = d3.zoomTransform(svg.node());
+    
+    data.nodes.forEach(d => {
+        // Verifica se a posição do nó (ajustada pelo zoom) está dentro da caixa do brush
+        const zoomedX = transform.applyX(d.x);
+        const zoomedY = transform.applyY(d.y);
+        d.selected = zoomedX >= x0 && zoomedX <= x1 && zoomedY >= y0 && zoomedY <= y1;
+    });
+
+    nodeGroups.classed("selected", d => d.selected).classed("unselected", d => !d.selected);
+}
+
+// 7. ANIMAÇÃO DO ALGORITMO (Correção do Bug)
+async function runAlgorithm() {
+    const btn = d3.select("#btnStart");
+    const status = d3.select("#status");
+    btn.property("disabled", true).text("PROCESSANDO...");
+
+    // Limpa estado visual anterior
+    linkElements.attr("class", "link");
+
+    // Filtra links baseados na SELEÇÃO feita pelo usuário
+    const linksToAnimate = data.links.filter(d => {
+        const s = data.nodes.find(n => n.id === d.source);
+        return s.selected; // O algoritmo só roda para quem foi selecionado no brush
+    });
+
+    if(linksToAnimate.length === 0) {
+        status.text("NENHUM NÓ DE ORIGEM SELECIONADO!");
+        btn.property("disabled", false).text("RODAR ALGORITMO");
+        return;
+    }
+
+    status.text("ETAPA 1: ALOCANDO RASTREADORES PARA LOGÍSTICA...");
+    
+    // FASE 1: Esquerda para o Meio
+    const fase1Links = linkElements.filter(d => {
+        const s = data.nodes.find(n => n.id === d.source);
+        return s.col === 0 && s.selected;
+    });
+
+    fase1Links.transition().duration(800)
+        .attr("class", "link link-fase1")
+        .style("stroke-dasharray", function() { return this.getTotalLength(); })
+        .style("stroke-dashoffset", function() { return this.getTotalLength(); })
+        .transition().duration(1000).ease(d3.easeLinear)
+        .style("stroke-dashoffset", 0);
+
+    await new Promise(r => setTimeout(r, 1800)); // Aguarda a primeira fase terminar
+
+    status.text("ETAPA 2: DIRECIONANDO CARGA PARA UNIDADES DE PRODUÇÃO...");
+
+    // FASE 2: Meio para a Direita (Corrigindo o bug, agora roda sequencialmente)
+    const fase2Links = linkElements.filter(d => {
+        const s = data.nodes.find(n => n.id === d.source);
+        // Só anima se a origem da fase 1 foi ativada
+        const originWasSelected = data.links.some(l => l.target === s.id && data.nodes.find(n => n.id === l.source).selected);
+        return s.col === 1 && originWasSelected;
+    });
+
+    fase2Links.transition().duration(800)
+        .attr("class", "link link-fase2")
+        .style("stroke-dasharray", function() { return this.getTotalLength(); })
+        .style("stroke-dashoffset", function() { return this.getTotalLength(); })
+        .transition().duration(1000).ease(d3.easeLinear)
+        .style("stroke-dashoffset", 0);
+
+    await new Promise(r => setTimeout(r, 1800));
+
+    status.text("ALGORITMO FINALIZADO.");
+    btn.property("disabled", false).text("RODAR ALGORITMO NOVAMENTE");
+}
+</script>
+</body>
+</html>
